@@ -256,6 +256,10 @@ async function handleCommand(cmd: Command): Promise<Result> {
         return await handleSessions(cmd);
       case 'set-file-input':
         return await handleSetFileInput(cmd, workspace);
+      case 'discover-tools':
+        return await handleDiscoverTools(cmd, workspace);
+      case 'execute-tool':
+        return await handleExecuteTool(cmd, workspace);
       default:
         return { id: cmd.id, ok: false, error: `Unknown action: ${cmd.action}` };
     }
@@ -652,6 +656,52 @@ async function handleSetFileInput(cmd: Command, workspace: string): Promise<Resu
   }
 }
 
+async function handleDiscoverTools(cmd: Command, workspace: string): Promise<Result> {
+  const tabId = await resolveTabId(cmd.tabId, workspace);
+  try {
+    const aggressive = workspace.startsWith('operate:');
+    const data = await executor.evaluateAsync(tabId, `
+      (function() {
+        var tools = window.__opencli_tools;
+        if (!Array.isArray(tools)) return [];
+        return tools.map(function(t) {
+          return {
+            name: t.name || '',
+            description: t.description || '',
+            inputSchema: t.inputSchema || null
+          };
+        });
+      })()
+    `, aggressive);
+    return { id: cmd.id, ok: true, data };
+  } catch (err) {
+    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+async function handleExecuteTool(cmd: Command, workspace: string): Promise<Result> {
+  if (!cmd.toolName) return { id: cmd.id, ok: false, error: 'Missing toolName' };
+  const tabId = await resolveTabId(cmd.tabId, workspace);
+  try {
+    const aggressive = workspace.startsWith('operate:');
+    const toolName = JSON.stringify(cmd.toolName);
+    const toolArgs = JSON.stringify(cmd.toolArgs ?? {});
+    const data = await executor.evaluateAsync(tabId, `
+      (async function() {
+        var tools = window.__opencli_tools;
+        if (!Array.isArray(tools)) throw new Error('No tools declared on this page (window.__opencli_tools is not defined)');
+        var tool = tools.find(function(t) { return t.name === ${toolName}; });
+        if (!tool) throw new Error('Tool not found: ' + ${toolName});
+        if (typeof tool.execute !== 'function') throw new Error('Tool ' + ${toolName} + ' has no execute function');
+        return await tool.execute(${toolArgs});
+      })()
+    `, aggressive);
+    return { id: cmd.id, ok: true, data };
+  } catch (err) {
+    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function handleSessions(cmd: Command): Promise<Result> {
   const now = Date.now();
   const data = await Promise.all([...automationSessions.entries()].map(async ([workspace, session]) => ({
@@ -668,6 +718,8 @@ export const __test__ = {
   isTargetUrl,
   handleTabs,
   handleSessions,
+  handleDiscoverTools,
+  handleExecuteTool,
   resolveTabId,
   resetWindowIdleTimer,
   getSession: (workspace: string = 'default') => automationSessions.get(workspace) ?? null,

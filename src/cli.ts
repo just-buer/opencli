@@ -17,6 +17,7 @@ import { loadExternalClis, executeExternalCli, installExternalCli, registerExter
 import { registerAllCommands } from './commanderAdapter.js';
 import { EXIT_CODES, getErrorMessage } from './errors.js';
 import { daemonStatus, daemonStop, daemonRestart } from './commands/daemon.js';
+import { registerWebCommands } from './commands/web.js';
 
 /** Create a browser page for operate commands. Uses 'operate' workspace for session persistence. */
 async function getOperatePage(): Promise<import('./types.js').IPage> {
@@ -851,6 +852,9 @@ cli({
     .command('restart')
     .description('Restart the daemon')
     .action(async () => { await daemonRestart(); });
+
+  // ── Built-in: web (dynamic tool discovery) ──────────────────────────────
+  registerWebCommands(program);
 
   // ── External CLIs ─────────────────────────────────────────────────────────
 

@@ -5,7 +5,7 @@
  * Everything else is just JS code sent via 'exec'.
  */
 
-export type Action = 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'cdp';
+export type Action = 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'cdp' | 'discover-tools' | 'execute-tool';
 
 export interface Command {
   /** Unique request ID */
@@ -40,6 +40,10 @@ export interface Command {
   cdpMethod?: string;
   /** CDP method params for 'cdp' action */
   cdpParams?: Record<string, unknown>;
+  /** Tool name for execute-tool action */
+  toolName?: string;
+  /** Tool arguments for execute-tool action */
+  toolArgs?: Record<string, unknown>;
 }
 
 export interface Result {
@@ -51,6 +55,20 @@ export interface Result {
   data?: unknown;
   /** Error message on failure */
   error?: string;
+}
+
+/**
+ * A tool declared by a website via window.__opencli_tools.
+ * Only metadata travels over the wire; the execute function stays in page context.
+ */
+export interface WebToolDefinition {
+  name: string;
+  description: string;
+  inputSchema?: {
+    type: 'object';
+    properties: Record<string, { type: string; description?: string }>;
+    required?: string[];
+  };
 }
 
 /** Default daemon port */

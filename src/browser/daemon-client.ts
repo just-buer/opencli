@@ -21,7 +21,7 @@ function generateId(): string {
 
 export interface DaemonCommand {
   id: string;
-  action: 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'cdp';
+  action: 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'cdp' | 'discover-tools' | 'execute-tool';
   tabId?: number;
   code?: string;
   workspace?: string;
@@ -39,6 +39,10 @@ export interface DaemonCommand {
   selector?: string;
   cdpMethod?: string;
   cdpParams?: Record<string, unknown>;
+  /** Tool name for execute-tool action */
+  toolName?: string;
+  /** Tool arguments for execute-tool action */
+  toolArgs?: Record<string, unknown>;
 }
 
 export interface DaemonResult {
@@ -162,4 +166,39 @@ export async function sendCommand(
 export async function listSessions(): Promise<BrowserSessionInfo[]> {
   const result = await sendCommand('sessions');
   return Array.isArray(result) ? result : [];
+}
+
+export interface WebToolDefinition {
+  name: string;
+  description: string;
+  inputSchema?: {
+    type: 'object';
+    properties: Record<string, { type: string; description?: string }>;
+    required?: string[];
+  };
+}
+
+/**
+ * Discover tools declared via window.__opencli_tools on the current page.
+ */
+export async function discoverWebTools(opts?: { workspace?: string }): Promise<WebToolDefinition[]> {
+  const result = await sendCommand('discover-tools', {
+    workspace: opts?.workspace,
+  });
+  return Array.isArray(result) ? result : [];
+}
+
+/**
+ * Execute a named tool declared via window.__opencli_tools on the current page.
+ */
+export async function executeWebTool(
+  name: string,
+  args: Record<string, unknown>,
+  opts?: { workspace?: string },
+): Promise<unknown> {
+  return sendCommand('execute-tool', {
+    toolName: name,
+    toolArgs: args,
+    workspace: opts?.workspace,
+  });
 }
