@@ -292,6 +292,8 @@ async function handleCommand(cmd: Command): Promise<Result> {
         return await handleInsertText(cmd, workspace);
       case 'bind-current':
         return await handleBindCurrent(cmd, workspace);
+      case 'find-or-open-tab':
+        return await handleFindOrOpenTab(cmd, workspace);
       case 'network-capture-start':
         return await handleNetworkCaptureStart(cmd, workspace);
       case 'network-capture-read':
@@ -419,7 +421,7 @@ async function resolveTab(tabId: number | undefined, workspace: string, initialU
   }
 
   const existingSession = automationSessions.get(workspace);
-  if (existingSession?.preferredTabId !== null) {
+  if (existingSession?.preferredTabId != null) {
     try {
       const preferredTab = await chrome.tabs.get(existingSession.preferredTabId);
       if (isDebuggableUrl(preferredTab.url)) return { tabId: preferredTab.id!, tab: preferredTab };
@@ -860,6 +862,73 @@ async function handleSessions(cmd: Command): Promise<Result> {
     idleMsRemaining: Math.max(0, session.idleDeadlineAt - now),
   })));
   return { id: cmd.id, ok: true, data };
+}
+
+/**
+ * Find an existing user tab whose URL matches cmd.url, or open a new one in
+ * the user's frontmost non-automation window.  Binds the resolved tab to the
+ * workspace so subsequent commands run there directly.
+ *
+ * Automation-owned windows are excluded from the search so we never
+ * accidentally reuse a background extension tab.
+ */
+async function handleFindOrOpenTab(cmd: Command, workspace: string): Promise<Result> {
+  if (!cmd.url) return { id: cmd.id, ok: false, error: 'Missing url' };
+  if (!isSafeNavigationUrl(cmd.url)) {
+    return { id: cmd.id, ok: false, error: 'Blocked URL scheme -- only http:// and https:// are allowed' };
+  }
+
+  // Collect window IDs owned by the automation layer so we can skip them.
+  const automationWindowIds = new Set(
+    [...automationSessions.values()]
+      .filter(s => s.owned)
+      .map(s => s.windowId),
+  );
+
+  const allTabs = await chrome.tabs.query({});
+  const userTabs = allTabs.filter(t => t.id && !automationWindowIds.has(t.windowId) && isDebuggableUrl(t.url));
+
+  // 1. Prefer an exact URL match in the user's tabs.
+  const exactMatch = userTabs.find(t => normalizeUrlForComparison(t.url) === normalizeUrlForComparison(cmd.url));
+  if (exactMatch?.id) {
+    await chrome.tabs.update(exactMatch.id, { active: true });
+    await chrome.windows.update(exactMatch.windowId, { focused: true });
+    setWorkspaceSession(workspace, { windowId: exactMatch.windowId, owned: false, preferredTabId: exactMatch.id });
+    resetWindowIdleTimer(workspace);
+    console.log(`[opencli] Workspace ${workspace} bound to existing tab ${exactMatch.id} (${exactMatch.url})`);
+    return { id: cmd.id, ok: true, data: { tabId: exactMatch.id, windowId: exactMatch.windowId, url: exactMatch.url, reused: true } };
+  }
+
+  // 2. Open a new tab in the user's frontmost non-automation window.
+  const focusedWindows = await chrome.windows.getAll({ populate: false, windowTypes: ['normal'] });
+  const userWindow = focusedWindows.find(w => !automationWindowIds.has(w.id!));
+  if (!userWindow?.id) {
+    return { id: cmd.id, ok: false, error: 'No user browser window found. Open a Chrome window first.' };
+  }
+
+  const newTab = await chrome.tabs.create({ windowId: userWindow.id, url: cmd.url, active: true });
+  await chrome.windows.update(userWindow.id, { focused: true });
+
+  // Wait for the tab to finish loading (up to 10 s).
+  if (newTab.id) {
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 10000);
+      const listener = (tabId: number, info: chrome.tabs.TabChangeInfo) => {
+        if (tabId === newTab.id && info.status === 'complete') {
+          chrome.tabs.onUpdated.removeListener(listener);
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      if (newTab.status === 'complete') { clearTimeout(timer); resolve(); }
+      else chrome.tabs.onUpdated.addListener(listener);
+    });
+  }
+
+  setWorkspaceSession(workspace, { windowId: userWindow.id, owned: false, preferredTabId: newTab.id! });
+  resetWindowIdleTimer(workspace);
+  console.log(`[opencli] Workspace ${workspace} bound to new tab ${newTab.id} (${cmd.url})`);
+  return { id: cmd.id, ok: true, data: { tabId: newTab.id, windowId: userWindow.id, url: cmd.url, reused: false } };
 }
 
 async function handleBindCurrent(cmd: Command, workspace: string): Promise<Result> {

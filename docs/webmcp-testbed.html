@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>webmcp testbed</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', monospace;
+      background: #0d1117;
+      color: #c9d1d9;
+      min-height: 100vh;
+      padding: 32px 24px;
+    }
+
+    h1 {
+      font-size: 18px;
+      font-weight: 600;
+      color: #58a6ff;
+      letter-spacing: .04em;
+      margin-bottom: 4px;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: #484f58;
+      margin-bottom: 28px;
+    }
+    .subtitle code {
+      color: #8b949e;
+      background: #161b22;
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: #161b22;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid #21262d;
+    }
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      background: #1f6feb33;
+      color: #58a6ff;
+      border: 1px solid #1f6feb55;
+      padding: 2px 7px;
+      border-radius: 20px;
+    }
+    .tool-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: #e6edf3;
+      flex: 1;
+    }
+    .tool-desc {
+      font-size: 12px;
+      color: #8b949e;
+      padding: 8px 16px 12px;
+    }
+
+    .params { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+
+    .param-row { display: flex; flex-direction: column; gap: 3px; }
+    .param-label {
+      font-size: 11px;
+      color: #6e7681;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .param-label .req { color: #f85149; font-size: 10px; }
+    .param-label .type {
+      margin-left: auto;
+      color: #3fb950;
+      font-size: 10px;
+      background: #0d1117;
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+    input, select, textarea {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 4px;
+      color: #c9d1d9;
+      font-family: inherit;
+      font-size: 12px;
+      padding: 5px 8px;
+      width: 100%;
+      outline: none;
+      transition: border-color .15s;
+    }
+    input:focus, select:focus, textarea:focus { border-color: #388bfd; }
+    input[type=checkbox] { width: auto; }
+
+    .run-btn {
+      margin-top: 4px;
+      background: #1f6feb;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 14px;
+      cursor: pointer;
+      transition: background .15s;
+      width: 100%;
+    }
+    .run-btn:hover { background: #388bfd; }
+    .run-btn:active { background: #1158c7; }
+    .run-btn:disabled { background: #21262d; color: #484f58; cursor: not-allowed; }
+
+    .result-box {
+      margin: 0 16px 16px;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 4px;
+      font-size: 11px;
+      color: #8b949e;
+      padding: 8px;
+      min-height: 48px;
+      max-height: 240px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      display: none;
+    }
+    .result-box.visible { display: block; }
+    .result-box.ok { color: #3fb950; border-color: #238636; }
+    .result-box.err { color: #f85149; border-color: #da3633; }
+
+    /* Log panel */
+    .log-panel {
+      margin-top: 28px;
+      background: #161b22;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .log-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid #21262d;
+      font-size: 12px;
+      color: #8b949e;
+    }
+    .log-header span { color: #58a6ff; font-weight: 600; }
+    .clear-btn {
+      background: none;
+      border: 1px solid #30363d;
+      color: #6e7681;
+      font-family: inherit;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .clear-btn:hover { color: #c9d1d9; border-color: #6e7681; }
+    #log {
+      padding: 10px 16px;
+      font-size: 11px;
+      max-height: 200px;
+      overflow-y: auto;
+      color: #6e7681;
+    }
+    .log-entry { line-height: 1.8; border-bottom: 1px solid #161b22; }
+    .log-entry .ts { color: #484f58; margin-right: 8px; }
+    .log-entry.ok .msg { color: #3fb950; }
+    .log-entry.err .msg { color: #f85149; }
+    .log-entry.info .msg { color: #8b949e; }
+
+    /* CLI hint bar */
+    .cli-bar {
+      margin-top: 28px;
+      background: #161b22;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .cli-bar h2 { font-size: 12px; color: #6e7681; margin-bottom: 10px; }
+    .cli-snippet {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 4px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: #8b949e;
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: border-color .15s;
+    }
+    .cli-snippet:hover { border-color: #388bfd; color: #c9d1d9; }
+    .cli-snippet code { color: #58a6ff; }
+    .cli-snippet .comment { color: #484f58; }
+    .cli-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #6e7681;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+      margin: 14px 0 6px;
+    }
+    .cli-section-label:first-of-type { margin-top: 4px; }
+  </style>
+</head>
+<body>
+
+<h1>⚡ webmcp testbed</h1>
+<p class="subtitle">
+  先运行 <code>npx serve docs -p 5500</code>，在浏览器打开此页 &nbsp;·&nbsp;
+  推荐用 <code>--current</code> 模式：工具在你看到的 tab 里直接执行，DOM 变化立即可见
+</p>
+
+<div class="grid" id="tool-grid"></div>
+
+<div class="log-panel">
+  <div class="log-header">
+    <span>execution log</span>
+    <button class="clear-btn" onclick="clearLog()">clear</button>
+  </div>
+  <div id="log"><div class="log-entry info"><span class="msg">ready — waiting for tool calls…</span></div></div>
+</div>
+
+<div class="cli-bar">
+  <h2>CLI quick-reference &nbsp;<span style="color:#484f58;font-weight:400;font-size:11px">点击任意行复制命令</span></h2>
+
+  <div class="cli-section-label">Step 0 — 启动本地服务器（仅首次需要）</div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># 在 opencli 项目根目录执行，保持后台运行</span><br>
+    <code>npx serve docs -p 5500</code>
+  </div>
+
+  <div class="cli-section-label">模式 A — --current &nbsp;<span style="color:#3fb950;font-size:10px;font-weight:400;text-transform:none">工具直接在你看到的 tab 里执行，DOM 变化立即可见</span></div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># 在浏览器里打开此页后执行 —— 自动复用已打开的 tab，没有则新建</span><br>
+    <code>opencli webmcp list --current --url <span class="page-url"></span></code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># counter — 页面数字实时变化，表单输入框同步更新</span><br>
+    <code>opencli webmcp run counter --current --url <span class="page-url"></span> --delta 5</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># echo</span><br>
+    <code>opencli webmcp run echo --current --url <span class="page-url"></span> --message "hello"</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># slowTask — 等待 2 秒</span><br>
+    <code>opencli webmcp run slowTask --current --url <span class="page-url"></span> --ms 2000 --label "test"</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># 不指定 --url，直接操作当前聚焦的 tab</span><br>
+    <code>opencli webmcp list --current</code>
+  </div>
+
+  <div class="cli-section-label">模式 B — --url（自动化窗口）&nbsp;<span style="color:#8b949e;font-size:10px;font-weight:400;text-transform:none">工具在后台隐藏窗口执行，需要 BroadcastChannel 同步到此页</span></div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># 列出工具（自动化窗口模式）</span><br>
+    <code>opencli webmcp list --url <span class="page-url"></span></code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># counter — 结果通过 BroadcastChannel 同步到此页</span><br>
+    <code>opencli webmcp run counter --url <span class="page-url"></span> --delta 5</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># echo</span><br>
+    <code>opencli webmcp run echo --url <span class="page-url"></span> --message "hello webmcp"</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># slowTask</span><br>
+    <code>opencli webmcp run slowTask --url <span class="page-url"></span> --ms 2000 --label "async-test"</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># getDOM — 返回 DOM 摘要</span><br>
+    <code>opencli webmcp run getDOM --url <span class="page-url"></span></code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># errorTest — 测试错误处理</span><br>
+    <code>opencli webmcp run errorTest --url <span class="page-url"></span> --message "boom"</code>
+  </div>
+
+  <div class="cli-section-label">输出格式</div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># -f json / table / yaml / md / csv</span><br>
+    <code>opencli webmcp run echo --current --url <span class="page-url"></span> --message "hi" -f json</code>
+  </div>
+  <div class="cli-snippet" onclick="copySnippet(this)">
+    <span class="comment"># list 也支持格式化</span><br>
+    <code>opencli webmcp list --current --url <span class="page-url"></span> -f json</code>
+  </div>
+</div>
+
+<script>
+// ─── BroadcastChannel — sync automation-window changes to the user's tab ──
+// CLI tools run inside the extension's automation window (a separate tab).
+// We broadcast every state mutation so the tab the user is watching stays
+// in sync without needing a page refresh.
+
+const _bc = new BroadcastChannel('webmcp-testbed');
+
+function bcBroadcast(msg) {
+  try { _bc.postMessage(msg); } catch (_) {}
+}
+
+_bc.onmessage = ({ data }) => {
+  const { type, payload } = data ?? {};
+  if (type === 'counter') {
+    _counter = payload.value;
+    const disp = document.getElementById('counter-display');
+    if (disp) disp.textContent = _counter;
+    // Also update the delta input so the user sees what value was applied
+    const inp = document.getElementById('counter_delta');
+    if (inp && payload.delta !== undefined) inp.value = String(payload.delta);
+    log('info', `[CLI] counter → ${_counter}  (delta ${payload.delta ?? '?'})`);
+  } else if (type === 'tool-done') {
+    log('ok', `[CLI] ${payload.name}(${JSON.stringify(payload.args)}) → ${payload.ms}ms`);
+    const box = document.getElementById(`result_${payload.name}`);
+    if (box) { box.className = 'result-box visible ok'; box.textContent = JSON.stringify(payload.result, null, 2); }
+  } else if (type === 'tool-error') {
+    log('err', `[CLI] ${payload.name} threw: ${payload.error}`);
+    const box = document.getElementById(`result_${payload.name}`);
+    if (box) { box.className = 'result-box visible err'; box.textContent = `Error: ${payload.error}`; }
+  }
+};
+
+// ─── Tool definitions ──────────────────────────────────────────────────────
+
+let _counter = 0;
+
+window.__opencli_tools = [
+  {
+    name: 'echo',
+    description: 'Return the message and current page title. Good for verifying the bridge works.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Any string to echo back' },
+        repeat:  { type: 'number', description: 'How many times to repeat (default: 1)' },
+      },
+      required: ['message'],
+    },
+    execute: async (args) => {
+      const t0 = Date.now();
+      const times = Number(args.repeat ?? 1);
+      const result = {
+        echo: Array(times).fill(args.message).join(' | '),
+        pageTitle: document.title,
+        url: location.href,
+        timestamp: new Date().toISOString(),
+      };
+      // bcBroadcast({ type: 'tool-done', payload: { name: 'echo', args, result, ms: Date.now() - t0 } });
+      return result;
+    },
+  },
+
+  {
+    name: 'counter',
+    description: 'Increment / decrement an in-page counter and return its new value.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        delta: { type: 'number', description: 'Amount to add (negative to subtract, default: 1)' },
+      },
+    },
+    execute: async (args) => {
+      const t0 = Date.now();
+      const delta = Number(args.delta ?? 1);
+      _counter += delta;
+      // Update automation window DOM
+      document.getElementById('counter-display').textContent = _counter;
+      document.getElementById('counter_delta').value = String(delta);
+      const result = { counter: _counter, delta };
+      // Broadcast to the user's tab
+      // bcBroadcast({ type: 'counter', payload: { value: _counter, delta } });
+      // bcBroadcast({ type: 'tool-done', payload: { name: 'counter', args, result, ms: Date.now() - t0 } });
+      return result;
+    },
+  },
+
+  {
+    name: 'slowTask',
+    description: 'Wait N milliseconds then return — tests async / timeout handling.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ms:    { type: 'number', description: 'Milliseconds to wait (default: 1000, max: 10000)' },
+        label: { type: 'string', description: 'Label to attach to the result' },
+      },
+    },
+    execute: async (args) => {
+      const t0 = Date.now();
+      const ms = Math.min(Number(args.ms ?? 1000), 10000);
+      await new Promise(r => setTimeout(r, ms));
+      const result = { waited: ms, label: args.label ?? '', done: true };
+      // bcBroadcast({ type: 'tool-done', payload: { name: 'slowTask', args, result, ms: Date.now() - t0 } });
+      return result;
+    },
+  },
+
+  {
+    name: 'getDOM',
+    description: 'Return a summary of the current page DOM: title, headings, link count, etc.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        selector: { type: 'string', description: 'CSS selector to query (default: "body")' },
+      },
+    },
+    execute: async (args) => {
+      const t0 = Date.now();
+      const root = document.querySelector(args.selector ?? 'body') ?? document.body;
+      const result = {
+        selector: args.selector ?? 'body',
+        innerHTML_length: root.innerHTML.length,
+        text_length: root.innerText.length,
+        headings: [...root.querySelectorAll('h1,h2,h3')].map(h => ({
+          tag: h.tagName.toLowerCase(),
+          text: h.textContent.trim().slice(0, 80),
+        })),
+        links: root.querySelectorAll('a[href]').length,
+        images: root.querySelectorAll('img').length,
+      };
+      // bcBroadcast({ type: 'tool-done', payload: { name: 'getDOM', args, result, ms: Date.now() - t0 } });
+      return result;
+    },
+  },
+
+  {
+    name: 'errorTest',
+    description: 'Intentionally throws an error — tests CLI error handling.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Error message (default: "test error")' },
+      },
+    },
+    execute: async (args) => {
+      const msg = args.message ?? 'test error from errorTest tool';
+      // bcBroadcast({ type: 'tool-error', payload: { name: 'errorTest', error: msg } });
+      throw new Error(msg);
+    },
+  },
+];
+
+// ─── UI rendering ──────────────────────────────────────────────────────────
+
+function buildUI() {
+  const grid = document.getElementById('tool-grid');
+
+  const widget = document.createElement('div');
+  widget.id = 'counter-widget';
+  widget.style.cssText = 'grid-column:1/-1;display:flex;align-items:center;gap:12px;'
+    + 'background:#161b22;border:1px solid #21262d;border-radius:8px;padding:12px 18px;font-size:13px;';
+  widget.innerHTML = `
+    <span style="color:#6e7681">counter value</span>
+    <span id="counter-display" style="color:#58a6ff;font-size:22px;font-weight:700">0</span>
+    <span style="color:#484f58;font-size:11px;margin-left:auto">CLI 执行 <span style="color:#8b949e">counter</span> 工具后此处实时更新</span>
+  `;
+  grid.appendChild(widget);
+
+  window.__opencli_tools.forEach(tool => {
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const props = tool.inputSchema?.properties ?? {};
+    const required = new Set(tool.inputSchema?.required ?? []);
+
+    let paramsHtml = '';
+    Object.entries(props).forEach(([key, schema]) => {
+      const req = required.has(key) ? '<span class="req">*</span>' : '';
+      const typeTag = `<span class="type">${schema.type}</span>`;
+      paramsHtml += `
+        <div class="param-row">
+          <label class="param-label" for="${tool.name}_${key}">
+            --${key} ${req}
+            ${typeTag}
+          </label>
+          ${schema.type === 'boolean'
+            ? `<select id="${tool.name}_${key}"><option value="">— (omit)</option><option value="true">true</option><option value="false">false</option></select>`
+            : `<input id="${tool.name}_${key}" type="${schema.type === 'number' ? 'number' : 'text'}"
+                placeholder="${schema.description ?? schema.type}" />`
+          }
+        </div>
+      `;
+    });
+
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="tool-name">${tool.name}</div>
+        <span class="badge">tool</span>
+      </div>
+      <div class="tool-desc">${tool.description}</div>
+      <div class="params">
+        ${paramsHtml}
+        <button class="run-btn" onclick="runTool('${tool.name}')">▶ run ${tool.name}</button>
+      </div>
+      <pre class="result-box" id="result_${tool.name}"></pre>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+async function runTool(name) {
+  const tool = window.__opencli_tools.find(t => t.name === name);
+  if (!tool) return;
+
+  const btn = document.querySelector(`button[onclick="runTool('${name}')"]`);
+  const box = document.getElementById(`result_${name}`);
+  const props = tool.inputSchema?.properties ?? {};
+
+  const args = {};
+  Object.entries(props).forEach(([key, schema]) => {
+    const el = document.getElementById(`${name}_${key}`);
+    if (!el) return;
+    const raw = el.value.trim();
+    if (raw === '' || raw === undefined) return;
+    if (schema.type === 'number') args[key] = Number(raw);
+    else if (schema.type === 'boolean') args[key] = raw === 'true';
+    else args[key] = raw;
+  });
+
+  btn.disabled = true;
+  btn.textContent = '⏳ running…';
+  box.className = 'result-box visible';
+  box.textContent = 'running…';
+
+  const t0 = Date.now();
+  try {
+    const result = await tool.execute(args);
+    const elapsed = Date.now() - t0;
+    box.className = 'result-box visible ok';
+    box.textContent = JSON.stringify(result, null, 2);
+    log('ok', `${name}(${JSON.stringify(args)}) → ${elapsed}ms`);
+  } catch (err) {
+    box.className = 'result-box visible err';
+    box.textContent = `Error: ${err.message}`;
+    log('err', `${name} threw: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = `▶ run ${name}`;
+  }
+}
+
+// ─── Log ───────────────────────────────────────────────────────────────────
+
+function log(type, msg) {
+  const el = document.getElementById('log');
+  const ts = new Date().toLocaleTimeString();
+  el.innerHTML += `<div class="log-entry ${type}"><span class="ts">${ts}</span><span class="msg">${msg}</span></div>`;
+  el.scrollTop = el.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('log').innerHTML = '';
+}
+
+// ─── CLI snippets ──────────────────────────────────────────────────────────
+
+function fillPageUrls() {
+  document.querySelectorAll('.page-url').forEach(el => {
+    el.textContent = location.href;
+  });
+}
+
+function copySnippet(el) {
+  const text = el.innerText
+    .split('\n')
+    .filter(l => !l.trimStart().startsWith('#'))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  navigator.clipboard?.writeText(text).then(() => {
+    const orig = el.style.borderColor;
+    el.style.borderColor = '#3fb950';
+    setTimeout(() => { el.style.borderColor = orig; }, 800);
+  });
+}
+
+// ─── Init ──────────────────────────────────────────────────────────────────
+
+buildUI();
+fillPageUrls();
+log('info', `page ready — ${window.__opencli_tools.length} tools registered`);
+</script>
+</body>
+</html>

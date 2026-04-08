@@ -16,6 +16,7 @@ export type Action =
   | 'set-file-input'
   | 'insert-text'
   | 'bind-current'
+  | 'find-or-open-tab'
   | 'network-capture-start'
   | 'network-capture-read'
   | 'cdp'
