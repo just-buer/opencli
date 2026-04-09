@@ -33,29 +33,6 @@ const WAIT_FOR_CONTENT_JS = `
 `;
 
 /**
- * Wait for search results or login wall using MutationObserver (max 5s).
- * Returns 'content' if note items appeared, 'login_wall' if login gate
- * detected, or 'timeout' if neither appeared within the deadline.
- */
-const WAIT_FOR_CONTENT_JS = `
-  new Promise((resolve) => {
-    const detect = () => {
-      if (document.querySelector('section.note-item')) return 'content';
-      if (/登录后查看搜索结果/.test(document.body?.innerText || '')) return 'login_wall';
-      return null;
-    };
-    const found = detect();
-    if (found) return resolve(found);
-    const observer = new MutationObserver(() => {
-      const result = detect();
-      if (result) { observer.disconnect(); resolve(result); }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    setTimeout(() => { observer.disconnect(); resolve('timeout'); }, 5000);
-  })
-`;
-
-/**
  * Extract approximate publish date from a Xiaohongshu note URL.
  * XHS note IDs follow MongoDB ObjectID format where the first 8 hex
  * characters encode a Unix timestamp (the moment the ID was generated,

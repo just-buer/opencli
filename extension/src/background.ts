@@ -799,41 +799,7 @@ async function handleSetFileInput(cmd: Command, workspace: string): Promise<Resu
   }
 }
 
-async function handleInsertText(cmd: Command, workspace: string): Promise<Result> {
-  if (typeof cmd.text !== 'string') {
-    return { id: cmd.id, ok: false, error: 'Missing text payload' };
-  }
-  const cmdTabId = await resolveCommandTabId(cmd);
-  const tabId = await resolveTabId(cmdTabId, workspace);
-  try {
-    await executor.insertText(tabId, cmd.text);
-    return pageScopedResult(cmd.id, tabId, { inserted: true });
-  } catch (err) {
-    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
 
-async function handleNetworkCaptureStart(cmd: Command, workspace: string): Promise<Result> {
-  const cmdTabId = await resolveCommandTabId(cmd);
-  const tabId = await resolveTabId(cmdTabId, workspace);
-  try {
-    await executor.startNetworkCapture(tabId, cmd.pattern);
-    return pageScopedResult(cmd.id, tabId, { started: true });
-  } catch (err) {
-    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-async function handleNetworkCaptureRead(cmd: Command, workspace: string): Promise<Result> {
-  const cmdTabId = await resolveCommandTabId(cmd);
-  const tabId = await resolveTabId(cmdTabId, workspace);
-  try {
-    const data = await executor.readNetworkCapture(tabId);
-    return pageScopedResult(cmd.id, tabId, data);
-  } catch (err) {
-    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
 
 async function handleInsertText(cmd: Command, workspace: string): Promise<Result> {
   if (typeof cmd.text !== 'string') {
