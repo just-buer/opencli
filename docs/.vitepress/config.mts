@@ -75,6 +75,10 @@ export default defineConfig({
                 { text: 'Grok', link: '/adapters/browser/grok' },
                 { text: 'Amazon', link: '/adapters/browser/amazon' },
                 { text: '1688', link: '/adapters/browser/1688' },
+<<<<<<< HEAD
+=======
+                { text: 'Gitee', link: '/adapters/browser/gitee' },
+>>>>>>> main
                 { text: 'Gemini', link: '/adapters/browser/gemini' },
                 { text: 'Yuanbao', link: '/adapters/browser/yuanbao' },
                 { text: 'NotebookLM', link: '/adapters/browser/notebooklm' },
@@ -95,6 +99,10 @@ export default defineConfig({
                 { text: 'Web (Generic)', link: '/adapters/browser/web' },
                 { text: 'Weixin', link: '/adapters/browser/weixin' },
                 { text: 'Xianyu', link: '/adapters/browser/xianyu' },
+<<<<<<< HEAD
+=======
+                { text: 'Quark', link: '/adapters/browser/quark' },
+>>>>>>> main
               ],
             },
             {
@@ -116,6 +124,7 @@ export default defineConfig({
                 { text: 'Spotify', link: '/adapters/browser/spotify' },
                 { text: 'Stack Overflow', link: '/adapters/browser/stackoverflow' },
                 { text: 'Wikipedia', link: '/adapters/browser/wikipedia' },
+                { text: 'LessWrong', link: '/adapters/browser/lesswrong' },
                 { text: 'Lobsters', link: '/adapters/browser/lobsters' },
                 { text: 'Steam', link: '/adapters/browser/steam' },
               ],
@@ -142,7 +151,7 @@ export default defineConfig({
                 { text: 'Contributing', link: '/developer/contributing' },
                 { text: 'Testing', link: '/developer/testing' },
                 { text: 'Architecture', link: '/developer/architecture' },
-                { text: 'YAML Adapter Guide', link: '/developer/yaml-adapter' },
+                { text: 'YAML Adapter Guide (Deprecated)', link: '/developer/yaml-adapter' },
                 { text: 'TypeScript Adapter Guide', link: '/developer/ts-adapter' },
                 { text: 'AI Workflow', link: '/developer/ai-workflow' },
               ],

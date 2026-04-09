@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { cli, getRegistry, Strategy } from './registry.js';
-import { loadTsManifestEntries, shouldReplaceManifestEntry } from './build-manifest.js';
+import { loadTsManifestEntries } from './build-manifest.js';
 
 describe('manifest helper rules', () => {
   const tempDirs: string[] = [];
@@ -12,52 +12,6 @@ describe('manifest helper rules', () => {
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it('prefers TS adapters over duplicate YAML adapters', () => {
-    expect(shouldReplaceManifestEntry(
-      {
-        site: 'demo',
-        name: 'search',
-        description: 'yaml',
-        strategy: 'public',
-        browser: false,
-        args: [],
-        type: 'yaml',
-      },
-      {
-        site: 'demo',
-        name: 'search',
-        description: 'ts',
-        strategy: 'public',
-        browser: false,
-        args: [],
-        type: 'ts',
-        modulePath: 'demo/search.js',
-      },
-    )).toBe(true);
-
-    expect(shouldReplaceManifestEntry(
-      {
-        site: 'demo',
-        name: 'search',
-        description: 'ts',
-        strategy: 'public',
-        browser: false,
-        args: [],
-        type: 'ts',
-        modulePath: 'demo/search.js',
-      },
-      {
-        site: 'demo',
-        name: 'search',
-        description: 'yaml',
-        strategy: 'public',
-        browser: false,
-        args: [],
-        type: 'yaml',
-      },
-    )).toBe(false);
   });
 
   it('skips TS files that do not register a cli', () => {
@@ -102,7 +56,7 @@ describe('manifest helper rules', () => {
       }),
     }));
 
-    expect(entries).toEqual([
+    expect(entries).toMatchObject([
       {
         site,
         name: 'dynamic',
@@ -112,7 +66,7 @@ describe('manifest helper rules', () => {
         browser: false,
         aliases: ['metadata'],
         args: [
-          {
+          expect.objectContaining({
             name: 'model',
             type: 'str',
             required: true,
@@ -120,7 +74,7 @@ describe('manifest helper rules', () => {
             help: 'Choose a model',
             choices: ['auto', 'thinking'],
             default: '30',
-          },
+          }),
         ],
         type: 'ts',
         modulePath: `${site}/${site}.js`,
@@ -129,6 +83,8 @@ describe('manifest helper rules', () => {
         replacedBy: 'opencli demo new',
       },
     ]);
+    // Verify sourceFile is included
+    expect(entries[0].sourceFile).toBeDefined();
 
     getRegistry().delete(key);
   });
@@ -152,7 +108,7 @@ describe('manifest helper rules', () => {
       return {};
     });
 
-    expect(entries).toEqual([
+    expect(entries).toMatchObject([
       {
         site,
         name: 'legacy',
@@ -166,6 +122,8 @@ describe('manifest helper rules', () => {
         replacedBy: 'opencli demo new',
       },
     ]);
+    // Verify sourceFile is included
+    expect(entries[0].sourceFile).toBeDefined();
 
     getRegistry().delete(key);
   });

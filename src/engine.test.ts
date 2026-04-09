@@ -38,13 +38,13 @@ cli({
 });
 `);
 
-      delete (globalThis as any).__opencli_helper_loaded__;
+      delete (globalThis as { __opencli_helper_loaded__?: unknown }).__opencli_helper_loaded__;
       await discoverClis(tempRoot);
 
-      expect((globalThis as any).__opencli_helper_loaded__).toBeUndefined();
+      expect((globalThis as { __opencli_helper_loaded__?: unknown }).__opencli_helper_loaded__).toBeUndefined();
       expect(getRegistry().get('temp-site/hello')).toBeDefined();
     } finally {
-      delete (globalThis as any).__opencli_helper_loaded__;
+      delete (globalThis as { __opencli_helper_loaded__?: unknown }).__opencli_helper_loaded__;
       await fs.promises.rm(tempRoot, { recursive: true, force: true });
     }
   });
@@ -79,7 +79,7 @@ cli({
     }
   });
 
-  it('loads legacy user TS CLI modules via compatibility shims', async () => {
+  it('loads user CLI modules via package exports symlink', async () => {
     const tempOpencliRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'opencli-user-clis-'));
     const userClisDir = path.join(tempOpencliRoot, 'clis');
     const siteDir = path.join(userClisDir, 'legacy-site');
@@ -89,8 +89,9 @@ cli({
       await ensureUserCliCompatShims(tempOpencliRoot);
       await fs.promises.mkdir(siteDir, { recursive: true });
       await fs.promises.writeFile(commandPath, `
-import { cli, Strategy } from '../../registry';
-import { CommandExecutionError } from '../../errors';
+import { cli, Strategy } from '@jackwener/opencli/registry';
+import { CommandExecutionError } from '@jackwener/opencli/errors';
+import { htmlToMarkdown } from '@jackwener/opencli/utils';
 
 cli({
   site: 'legacy-site',
@@ -98,7 +99,7 @@ cli({
   description: 'hello command',
   strategy: Strategy.PUBLIC,
   browser: false,
-  func: async () => [{ ok: true, errorName: new CommandExecutionError('boom').name }],
+  func: async () => [{ ok: true, errorName: new CommandExecutionError('boom').name, markdown: htmlToMarkdown('<p>hello</p>') }],
 });
 `);
 
@@ -106,7 +107,7 @@ cli({
 
       const cmd = getRegistry().get('legacy-site/hello');
       expect(cmd).toBeDefined();
-      await expect(executeCommand(cmd!, {})).resolves.toEqual([{ ok: true, errorName: 'CommandExecutionError' }]);
+      await expect(executeCommand(cmd!, {})).resolves.toEqual([{ ok: true, errorName: 'CommandExecutionError', markdown: 'hello' }]);
     } finally {
       await fs.promises.rm(tempOpencliRoot, { recursive: true, force: true });
     }
@@ -127,8 +128,7 @@ describe('discoverPlugins', () => {
     try { await fs.promises.rm(brokenSymlinkDir, { recursive: true, force: true }); } catch {}
   });
 
-  it('discovers YAML plugins from ~/.opencli/plugins/', async () => {
-    // Create a simple YAML adapter in the plugins directory
+  it('ignores YAML files in plugin directories (YAML format removed)', async () => {
     await fs.promises.mkdir(testPluginDir, { recursive: true });
     await fs.promises.writeFile(yamlPath, `
 site: __test-plugin__
@@ -136,21 +136,13 @@ name: greeting
 description: Test plugin greeting
 strategy: public
 browser: false
-
-pipeline:
-  - evaluate: "() => [{ message: 'hello from plugin' }]"
-
-columns: [message]
 `);
 
     await discoverPlugins();
 
     const registry = getRegistry();
     const cmd = registry.get('__test-plugin__/greeting');
-    expect(cmd).toBeDefined();
-    expect(cmd!.site).toBe('__test-plugin__');
-    expect(cmd!.name).toBe('greeting');
-    expect(cmd!.description).toBe('Test plugin greeting');
+    expect(cmd).toBeUndefined();
   });
 
   it('handles non-existent plugins directory gracefully', async () => {
@@ -158,7 +150,7 @@ columns: [message]
     await expect(discoverPlugins()).resolves.not.toThrow();
   });
 
-  it('discovers YAML plugins from symlinked plugin directories', async () => {
+  it('ignores YAML files in symlinked plugin directories (YAML format removed)', async () => {
     await fs.promises.mkdir(PLUGINS_DIR, { recursive: true });
     await fs.promises.mkdir(symlinkTargetDir, { recursive: true });
     await fs.promises.writeFile(path.join(symlinkTargetDir, 'hello.yaml'), `
@@ -167,19 +159,13 @@ name: hello
 description: Test plugin greeting via symlink
 strategy: public
 browser: false
-
-pipeline:
-  - evaluate: "() => [{ message: 'hello from symlink plugin' }]"
-
-columns: [message]
 `);
     await fs.promises.symlink(symlinkTargetDir, symlinkPluginDir, 'dir');
 
     await discoverPlugins();
 
     const cmd = getRegistry().get('__test-plugin-symlink__/hello');
-    expect(cmd).toBeDefined();
-    expect(cmd!.description).toBe('Test plugin greeting via symlink');
+    expect(cmd).toBeUndefined();
   });
 
   it('skips broken plugin symlinks without throwing', async () => {

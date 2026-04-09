@@ -14,11 +14,11 @@ import { type CliCommand, type InternalCliCommand, type Arg, type CommandArgs, S
 import type { IPage } from './types.js';
 import { pathToFileURL } from 'node:url';
 import { executePipeline } from './pipeline/index.js';
-import { AdapterLoadError, ArgumentError, BrowserConnectError, CommandExecutionError, getErrorMessage } from './errors.js';
+import { AdapterLoadError, ArgumentError, CommandExecutionError, getErrorMessage } from './errors.js';
+import { isDiagnosticEnabled, collectDiagnostic, emitDiagnostic } from './diagnostic.js';
 import { shouldUseBrowserSession } from './capabilityRouting.js';
 import { getBrowserFactory, browserSession, runWithTimeout, DEFAULT_BROWSER_COMMAND_TIMEOUT } from './runtime.js';
 import { emitHook, type HookContext } from './hooks.js';
-import { checkDaemonStatus } from './browser/discover.js';
 import { log } from './logger.js';
 import { isElectronApp } from './electron-apps.js';
 import { probeCDP, resolveElectronEndpoint } from './launcher.js';
@@ -153,6 +153,7 @@ export async function executeCommand(
   await emitHook('onBeforeExecute', hookCtx);
 
   let result: unknown;
+  let diagnosticEmitted = false;
   try {
     if (shouldUseBrowserSession(cmd)) {
       const electron = isElectronApp(cmd.site);
@@ -173,19 +174,6 @@ export async function executeCommand(
         } else {
           cdpEndpoint = await resolveElectronEndpoint(cmd.site);
         }
-      } else {
-        // Browser Bridge: fail-fast when daemon is up but extension is missing.
-        // 300ms timeout avoids a full 2s wait on cold-start.
-        const status = await checkDaemonStatus({ timeout: 300 });
-        if (status.running && !status.extensionConnected) {
-          throw new BrowserConnectError(
-            'Browser Bridge extension not connected',
-            'Install the Browser Bridge:\n' +
-            '  1. Download: https://github.com/jackwener/opencli/releases\n' +
-            '  2. In Chrome or Chromium, open chrome://extensions → Developer Mode → Load unpacked\n' +
-            '  Then run: opencli doctor',
-          );
-        }
       }
 
       ensureRequiredEnv(cmd);
@@ -204,10 +192,25 @@ export async function executeCommand(
             if (debug) log.debug(`[pre-nav] Failed to navigate to ${preNavUrl}: ${err instanceof Error ? err.message : err}`);
           }
         }
-        return runWithTimeout(runCommand(cmd, page, kwargs, debug), {
-          timeout: cmd.timeoutSeconds ?? DEFAULT_BROWSER_COMMAND_TIMEOUT,
-          label: fullName(cmd),
-        });
+        try {
+          const result = await runWithTimeout(runCommand(cmd, page, kwargs, debug), {
+            timeout: cmd.timeoutSeconds ?? DEFAULT_BROWSER_COMMAND_TIMEOUT,
+            label: fullName(cmd),
+          });
+          // Adapter commands are one-shot — close the automation window immediately
+          // instead of waiting for the 30s idle timeout.
+          await page.closeWindow?.().catch(() => {});
+          return result;
+        } catch (err) {
+          // Collect diagnostic while page is still alive (before browserSession closes it).
+          if (isDiagnosticEnabled()) {
+            const internal = cmd as InternalCliCommand;
+            const ctx = await collectDiagnostic(err, internal, page);
+            emitDiagnostic(ctx);
+            diagnosticEmitted = true;
+          }
+          throw err;
+        }
       }, { workspace: `site:${cmd.site}`, cdpEndpoint });
     } else {
       // Non-browser commands: apply timeout only when explicitly configured.
@@ -223,6 +226,13 @@ export async function executeCommand(
       }
     }
   } catch (err) {
+    // Emit diagnostic if not already emitted (browser session emits with page state;
+    // this fallback covers non-browser commands and pre-session failures like BrowserConnectError).
+    if (isDiagnosticEnabled() && !diagnosticEmitted) {
+      const internal = cmd as InternalCliCommand;
+      const ctx = await collectDiagnostic(err, internal, null);
+      emitDiagnostic(ctx);
+    }
     hookCtx.error = err;
     hookCtx.finishedAt = Date.now();
     await emitHook('onAfterExecute', hookCtx);
