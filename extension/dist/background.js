@@ -59,7 +59,6 @@ async function ensureAttached(tabId, aggressiveRetry = false) {
           }
         } catch {
           lastError = `Tab ${tabId} no longer exists`;
-          break;
         }
       }
     }
@@ -297,6 +296,41 @@ function registerListeners() {
   });
 }
 
+const targetToTab = /* @__PURE__ */ new Map();
+const tabToTarget = /* @__PURE__ */ new Map();
+async function resolveTargetId(tabId) {
+  const cached = tabToTarget.get(tabId);
+  if (cached) return cached;
+  await refreshMappings();
+  const result = tabToTarget.get(tabId);
+  if (!result) throw new Error(`No targetId for tab ${tabId} — page may have been closed`);
+  return result;
+}
+async function resolveTabId$1(targetId) {
+  const cached = targetToTab.get(targetId);
+  if (cached !== void 0) return cached;
+  await refreshMappings();
+  const result = targetToTab.get(targetId);
+  if (result === void 0) throw new Error(`Page not found: ${targetId} — stale page identity`);
+  return result;
+}
+function evictTab(tabId) {
+  const targetId = tabToTarget.get(tabId);
+  if (targetId) targetToTab.delete(targetId);
+  tabToTarget.delete(tabId);
+}
+async function refreshMappings() {
+  const targets = await chrome.debugger.getTargets();
+  targetToTab.clear();
+  tabToTarget.clear();
+  for (const t of targets) {
+    if (t.type === "page" && t.tabId !== void 0) {
+      targetToTab.set(t.id, t.tabId);
+      tabToTarget.set(t.tabId, t.id);
+    }
+  }
+}
+
 let ws = null;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
@@ -377,6 +411,7 @@ function scheduleReconnect() {
 }
 const automationSessions = /* @__PURE__ */ new Map();
 const WINDOW_IDLE_TIMEOUT = 3e4;
+let windowFocused = false;
 function getWorkspaceKey(workspace) {
   return workspace?.trim() || "default";
 }
@@ -414,7 +449,7 @@ async function getAutomationWindow(workspace, initialUrl) {
   const startUrl = initialUrl && isSafeNavigationUrl(initialUrl) ? initialUrl : BLANK_PAGE;
   const win = await chrome.windows.create({
     url: startUrl,
-    focused: false,
+    focused: windowFocused,
     width: 1280,
     height: 900,
     type: "normal"
@@ -450,7 +485,7 @@ async function getAutomationWindow(workspace, initialUrl) {
   }
   return session.windowId;
 }
-chrome.windows.onRemoved.addListener((windowId) => {
+chrome.windows.onRemoved.addListener(async (windowId) => {
   for (const [workspace, session] of automationSessions.entries()) {
     if (session.windowId === windowId) {
       console.log(`[opencli] Automation window closed (${workspace})`);
@@ -458,6 +493,9 @@ chrome.windows.onRemoved.addListener((windowId) => {
       automationSessions.delete(workspace);
     }
   }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  evictTab(tabId);
 });
 let initialized = false;
 function initialize() {
@@ -488,6 +526,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 async function handleCommand(cmd) {
   const workspace = getWorkspaceKey(cmd.workspace);
+  windowFocused = cmd.windowFocused === true;
   resetWindowIdleTimer(workspace);
   try {
     switch (cmd.action) {
@@ -513,10 +552,16 @@ async function handleCommand(cmd) {
         return await handleInsertText(cmd, workspace);
       case "bind-current":
         return await handleBindCurrent(cmd, workspace);
+      case "find-or-open-tab":
+        return await handleFindOrOpenTab(cmd, workspace);
       case "network-capture-start":
         return await handleNetworkCaptureStart(cmd, workspace);
       case "network-capture-read":
         return await handleNetworkCaptureRead(cmd, workspace);
+      case "discover-tools":
+        return await handleDiscoverTools(cmd, workspace);
+      case "execute-tool":
+        return await handleExecuteTool(cmd, workspace);
       default:
         return { id: cmd.id, ok: false, error: `Unknown action: ${cmd.action}` };
     }
@@ -583,6 +628,10 @@ function setWorkspaceSession(workspace, session) {
     idleDeadlineAt: Date.now() + WINDOW_IDLE_TIMEOUT
   });
 }
+async function resolveCommandTabId(cmd) {
+  if (cmd.page) return resolveTabId$1(cmd.page);
+  return cmd.tabId;
+}
 async function resolveTab(tabId, workspace, initialUrl) {
   if (tabId !== void 0) {
     try {
@@ -636,6 +685,10 @@ async function resolveTab(tabId, workspace, initialUrl) {
   if (!newTab.id) throw new Error("Failed to create tab in automation window");
   return { tabId: newTab.id, tab: newTab };
 }
+async function pageScopedResult(id, tabId, data) {
+  const page = await resolveTargetId(tabId);
+  return { id, ok: true, data, page };
+}
 async function resolveTabId(tabId, workspace, initialUrl) {
   const resolved = await resolveTab(tabId, workspace, initialUrl);
   return resolved.tabId;
@@ -664,11 +717,12 @@ async function listAutomationWebTabs(workspace) {
 }
 async function handleExec(cmd, workspace) {
   if (!cmd.code) return { id: cmd.id, ok: false, error: "Missing code" };
-  const tabId = await resolveTabId(cmd.tabId, workspace);
+  const cmdTabId = await resolveCommandTabId(cmd);
+  const tabId = await resolveTabId(cmdTabId, workspace);
   try {
-    const aggressive = workspace.startsWith("operate:");
+    const aggressive = workspace.startsWith("browser:") || workspace.startsWith("operate:");
     const data = await evaluateAsync(tabId, cmd.code, aggressive);
-    return { id: cmd.id, ok: true, data };
+    return pageScopedResult(cmd.id, tabId, data);
   } catch (err) {
     return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -678,17 +732,14 @@ async function handleNavigate(cmd, workspace) {
   if (!isSafeNavigationUrl(cmd.url)) {
     return { id: cmd.id, ok: false, error: "Blocked URL scheme -- only http:// and https:// are allowed" };
   }
-  const resolved = await resolveTab(cmd.tabId, workspace, cmd.url);
+  const cmdTabId = await resolveCommandTabId(cmd);
+  const resolved = await resolveTab(cmdTabId, workspace, cmd.url);
   const tabId = resolved.tabId;
   const beforeTab = resolved.tab ?? await chrome.tabs.get(tabId);
   const beforeNormalized = normalizeUrlForComparison(beforeTab.url);
   const targetUrl = cmd.url;
   if (beforeTab.status === "complete" && isTargetUrl(beforeTab.url, targetUrl)) {
-    return {
-      id: cmd.id,
-      ok: true,
-      data: { title: beforeTab.title, url: beforeTab.url, tabId, timedOut: false }
-    };
+    return pageScopedResult(cmd.id, tabId, { title: beforeTab.title, url: beforeTab.url, timedOut: false });
   }
   await detach(tabId);
   await chrome.tabs.update(tabId, { url: targetUrl });
@@ -741,22 +792,19 @@ async function handleNavigate(cmd, workspace) {
       console.warn(`[opencli] Failed to recover drifted tab: ${moveErr}`);
     }
   }
-  return {
-    id: cmd.id,
-    ok: true,
-    data: { title: tab.title, url: tab.url, tabId, timedOut }
-  };
+  return pageScopedResult(cmd.id, tabId, { title: tab.title, url: tab.url, timedOut });
 }
 async function handleTabs(cmd, workspace) {
   switch (cmd.op) {
     case "list": {
       const tabs = await listAutomationWebTabs(workspace);
-      const data = tabs.map((t, i) => ({
-        index: i,
-        tabId: t.id,
-        url: t.url,
-        title: t.title,
-        active: t.active
+      const data = await Promise.all(tabs.map(async (t, i) => {
+        let page;
+        try {
+          page = t.id ? await resolveTargetId(t.id) : void 0;
+        } catch {
+        }
+        return { index: i, page, url: t.url, title: t.title, active: t.active };
       }));
       return { id: cmd.id, ok: true, data };
     }
@@ -766,44 +814,49 @@ async function handleTabs(cmd, workspace) {
       }
       const windowId = await getAutomationWindow(workspace);
       const tab = await chrome.tabs.create({ windowId, url: cmd.url ?? BLANK_PAGE, active: true });
-      return { id: cmd.id, ok: true, data: { tabId: tab.id, url: tab.url } };
+      if (!tab.id) return { id: cmd.id, ok: false, error: "Failed to create tab" };
+      return pageScopedResult(cmd.id, tab.id, { url: tab.url });
     }
     case "close": {
       if (cmd.index !== void 0) {
         const tabs = await listAutomationWebTabs(workspace);
         const target = tabs[cmd.index];
         if (!target?.id) return { id: cmd.id, ok: false, error: `Tab index ${cmd.index} not found` };
+        const closedPage2 = await resolveTargetId(target.id).catch(() => void 0);
         await chrome.tabs.remove(target.id);
         await detach(target.id);
-        return { id: cmd.id, ok: true, data: { closed: target.id } };
+        return { id: cmd.id, ok: true, data: { closed: closedPage2 } };
       }
-      const tabId = await resolveTabId(cmd.tabId, workspace);
+      const cmdTabId = await resolveCommandTabId(cmd);
+      const tabId = await resolveTabId(cmdTabId, workspace);
+      const closedPage = await resolveTargetId(tabId).catch(() => void 0);
       await chrome.tabs.remove(tabId);
       await detach(tabId);
-      return { id: cmd.id, ok: true, data: { closed: tabId } };
+      return { id: cmd.id, ok: true, data: { closed: closedPage } };
     }
     case "select": {
-      if (cmd.index === void 0 && cmd.tabId === void 0)
-        return { id: cmd.id, ok: false, error: "Missing index or tabId" };
-      if (cmd.tabId !== void 0) {
+      if (cmd.index === void 0 && cmd.page === void 0 && cmd.tabId === void 0)
+        return { id: cmd.id, ok: false, error: "Missing index or page" };
+      const cmdTabId = await resolveCommandTabId(cmd);
+      if (cmdTabId !== void 0) {
         const session = automationSessions.get(workspace);
         let tab;
         try {
-          tab = await chrome.tabs.get(cmd.tabId);
+          tab = await chrome.tabs.get(cmdTabId);
         } catch {
-          return { id: cmd.id, ok: false, error: `Tab ${cmd.tabId} no longer exists` };
+          return { id: cmd.id, ok: false, error: `Page no longer exists` };
         }
         if (!session || tab.windowId !== session.windowId) {
-          return { id: cmd.id, ok: false, error: `Tab ${cmd.tabId} is not in the automation window` };
+          return { id: cmd.id, ok: false, error: `Page is not in the automation window` };
         }
-        await chrome.tabs.update(cmd.tabId, { active: true });
-        return { id: cmd.id, ok: true, data: { selected: cmd.tabId } };
+        await chrome.tabs.update(cmdTabId, { active: true });
+        return pageScopedResult(cmd.id, cmdTabId, { selected: true });
       }
       const tabs = await listAutomationWebTabs(workspace);
       const target = tabs[cmd.index];
       if (!target?.id) return { id: cmd.id, ok: false, error: `Tab index ${cmd.index} not found` };
       await chrome.tabs.update(target.id, { active: true });
-      return { id: cmd.id, ok: true, data: { selected: target.id } };
+      return pageScopedResult(cmd.id, target.id, { selected: true });
     }
     default:
       return { id: cmd.id, ok: false, error: `Unknown tabs op: ${cmd.op}` };
@@ -829,14 +882,15 @@ async function handleCookies(cmd) {
   return { id: cmd.id, ok: true, data };
 }
 async function handleScreenshot(cmd, workspace) {
-  const tabId = await resolveTabId(cmd.tabId, workspace);
+  const cmdTabId = await resolveCommandTabId(cmd);
+  const tabId = await resolveTabId(cmdTabId, workspace);
   try {
     const data = await screenshot(tabId, {
       format: cmd.format,
       quality: cmd.quality,
       fullPage: cmd.fullPage
     });
-    return { id: cmd.id, ok: true, data };
+    return pageScopedResult(cmd.id, tabId, data);
   } catch (err) {
     return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -868,16 +922,17 @@ async function handleCdp(cmd, workspace) {
   if (!CDP_ALLOWLIST.has(cmd.cdpMethod)) {
     return { id: cmd.id, ok: false, error: `CDP method not permitted: ${cmd.cdpMethod}` };
   }
-  const tabId = await resolveTabId(cmd.tabId, workspace);
+  const cmdTabId = await resolveCommandTabId(cmd);
+  const tabId = await resolveTabId(cmdTabId, workspace);
   try {
-    const aggressive = workspace.startsWith("operate:");
+    const aggressive = workspace.startsWith("browser:") || workspace.startsWith("operate:");
     await ensureAttached(tabId, aggressive);
     const data = await chrome.debugger.sendCommand(
       { tabId },
       cmd.cdpMethod,
       cmd.cdpParams ?? {}
     );
-    return { id: cmd.id, ok: true, data };
+    return pageScopedResult(cmd.id, tabId, data);
   } catch (err) {
     return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -900,10 +955,11 @@ async function handleSetFileInput(cmd, workspace) {
   if (!cmd.files || !Array.isArray(cmd.files) || cmd.files.length === 0) {
     return { id: cmd.id, ok: false, error: "Missing or empty files array" };
   }
-  const tabId = await resolveTabId(cmd.tabId, workspace);
+  const cmdTabId = await resolveCommandTabId(cmd);
+  const tabId = await resolveTabId(cmdTabId, workspace);
   try {
     await setFileInputFiles(tabId, cmd.files, cmd.selector);
-    return { id: cmd.id, ok: true, data: { count: cmd.files.length } };
+    return pageScopedResult(cmd.id, tabId, { count: cmd.files.length });
   } catch (err) {
     return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -938,6 +994,50 @@ async function handleNetworkCaptureRead(cmd, workspace) {
     return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
+async function handleDiscoverTools(cmd, workspace) {
+  const tabId = await resolveTabId(cmd.tabId, workspace);
+  try {
+    const aggressive = workspace.startsWith("operate:");
+    const data = await evaluateAsync(tabId, `
+      (function() {
+        var tools = window.__opencli_tools;
+        if (!Array.isArray(tools)) return [];
+        return tools.map(function(t) {
+          return {
+            name: t.name || '',
+            description: t.description || '',
+            inputSchema: t.inputSchema || null
+          };
+        });
+      })()
+    `, aggressive);
+    return { id: cmd.id, ok: true, data };
+  } catch (err) {
+    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function handleExecuteTool(cmd, workspace) {
+  if (!cmd.toolName) return { id: cmd.id, ok: false, error: "Missing toolName" };
+  const tabId = await resolveTabId(cmd.tabId, workspace);
+  try {
+    const aggressive = workspace.startsWith("operate:");
+    const toolName = JSON.stringify(cmd.toolName);
+    const toolArgs = JSON.stringify(cmd.toolArgs ?? {});
+    const data = await evaluateAsync(tabId, `
+      (async function() {
+        var tools = window.__opencli_tools;
+        if (!Array.isArray(tools)) throw new Error('No tools declared on this page (window.__opencli_tools is not defined)');
+        var tool = tools.find(function(t) { return t.name === ${toolName}; });
+        if (!tool) throw new Error('Tool not found: ' + ${toolName});
+        if (typeof tool.execute !== 'function') throw new Error('Tool ' + ${toolName} + ' has no execute function');
+        return await tool.execute(${toolArgs});
+      })()
+    `, aggressive);
+    return { id: cmd.id, ok: true, data };
+  } catch (err) {
+    return { id: cmd.id, ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 async function handleSessions(cmd) {
   const now = Date.now();
   const data = await Promise.all([...automationSessions.entries()].map(async ([workspace, session]) => ({
@@ -947,6 +1047,53 @@ async function handleSessions(cmd) {
     idleMsRemaining: Math.max(0, session.idleDeadlineAt - now)
   })));
   return { id: cmd.id, ok: true, data };
+}
+async function handleFindOrOpenTab(cmd, workspace) {
+  if (!cmd.url) return { id: cmd.id, ok: false, error: "Missing url" };
+  if (!isSafeNavigationUrl(cmd.url)) {
+    return { id: cmd.id, ok: false, error: "Blocked URL scheme -- only http:// and https:// are allowed" };
+  }
+  const automationWindowIds = new Set(
+    [...automationSessions.values()].filter((s) => s.owned).map((s) => s.windowId)
+  );
+  const allTabs = await chrome.tabs.query({});
+  const userTabs = allTabs.filter((t) => t.id && !automationWindowIds.has(t.windowId) && isDebuggableUrl(t.url));
+  const exactMatch = userTabs.find((t) => normalizeUrlForComparison(t.url) === normalizeUrlForComparison(cmd.url));
+  if (exactMatch?.id) {
+    await chrome.tabs.update(exactMatch.id, { active: true });
+    await chrome.windows.update(exactMatch.windowId, { focused: true });
+    setWorkspaceSession(workspace, { windowId: exactMatch.windowId, owned: false, preferredTabId: exactMatch.id });
+    resetWindowIdleTimer(workspace);
+    console.log(`[opencli] Workspace ${workspace} bound to existing tab ${exactMatch.id} (${exactMatch.url})`);
+    return { id: cmd.id, ok: true, data: { tabId: exactMatch.id, windowId: exactMatch.windowId, url: exactMatch.url, reused: true } };
+  }
+  const focusedWindows = await chrome.windows.getAll({ populate: false, windowTypes: ["normal"] });
+  const userWindow = focusedWindows.find((w) => !automationWindowIds.has(w.id));
+  if (!userWindow?.id) {
+    return { id: cmd.id, ok: false, error: "No user browser window found. Open a Chrome window first." };
+  }
+  const newTab = await chrome.tabs.create({ windowId: userWindow.id, url: cmd.url, active: true });
+  await chrome.windows.update(userWindow.id, { focused: true });
+  if (newTab.id) {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1e4);
+      const listener = (tabId, info) => {
+        if (tabId === newTab.id && info.status === "complete") {
+          chrome.tabs.onUpdated.removeListener(listener);
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      if (newTab.status === "complete") {
+        clearTimeout(timer);
+        resolve();
+      } else chrome.tabs.onUpdated.addListener(listener);
+    });
+  }
+  setWorkspaceSession(workspace, { windowId: userWindow.id, owned: false, preferredTabId: newTab.id });
+  resetWindowIdleTimer(workspace);
+  console.log(`[opencli] Workspace ${workspace} bound to new tab ${newTab.id} (${cmd.url})`);
+  return { id: cmd.id, ok: true, data: { tabId: newTab.id, windowId: userWindow.id, url: cmd.url, reused: false } };
 }
 async function handleBindCurrent(cmd, workspace) {
   const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -967,15 +1114,9 @@ async function handleBindCurrent(cmd, workspace) {
   });
   resetWindowIdleTimer(workspace);
   console.log(`[opencli] Workspace ${workspace} explicitly bound to tab ${boundTab.id} (${boundTab.url})`);
-  return {
-    id: cmd.id,
-    ok: true,
-    data: {
-      tabId: boundTab.id,
-      windowId: boundTab.windowId,
-      url: boundTab.url,
-      title: boundTab.title,
-      workspace
-    }
-  };
+  return pageScopedResult(cmd.id, boundTab.id, {
+    url: boundTab.url,
+    title: boundTab.title,
+    workspace
+  });
 }

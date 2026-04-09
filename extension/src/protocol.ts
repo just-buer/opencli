@@ -16,9 +16,12 @@ export type Action =
   | 'set-file-input'
   | 'insert-text'
   | 'bind-current'
+  | 'find-or-open-tab'
   | 'network-capture-start'
   | 'network-capture-read'
-  | 'cdp';
+  | 'cdp'
+  | 'discover-tools'
+  | 'execute-tool';
 
 export interface Command {
   /** Unique request ID */
@@ -63,6 +66,10 @@ export interface Command {
   cdpMethod?: string;
   /** CDP method params for 'cdp' action */
   cdpParams?: Record<string, unknown>;
+  /** Tool name for execute-tool action */
+  toolName?: string;
+  /** Tool arguments for execute-tool action */
+  toolArgs?: Record<string, unknown>;
   /** When true, automation windows are created in the foreground (focused) */
   windowFocused?: boolean;
 }
@@ -78,6 +85,20 @@ export interface Result {
   error?: string;
   /** Page identity (targetId) — present only on page-scoped command responses */
   page?: string;
+}
+
+/**
+ * A tool declared by a website via window.__opencli_tools.
+ * Only metadata travels over the wire; the execute function stays in page context.
+ */
+export interface WebToolDefinition {
+  name: string;
+  description: string;
+  inputSchema?: {
+    type: 'object';
+    properties: Record<string, { type: string; description?: string }>;
+    required?: string[];
+  };
 }
 
 /** Default daemon port */

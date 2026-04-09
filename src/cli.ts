@@ -21,6 +21,7 @@ import { loadExternalClis, executeExternalCli, installExternalCli, registerExter
 import { registerAllCommands } from './commanderAdapter.js';
 import { EXIT_CODES, getErrorMessage } from './errors.js';
 import { daemonStop } from './commands/daemon.js';
+import { registerWebMcpCommands } from './commands/web.js';
 
 const CLI_FILE = fileURLToPath(import.meta.url);
 
@@ -695,7 +696,6 @@ cli({
           console.log(`\n  ✓ Adapter works!`);
         } catch (err) {
           console.log(`  Executing: opencli ${site} ${command}${limitFlag}\n`);
-          // execFileSync attaches captured stdout/stderr on its thrown Error.
           const execErr = err as { stdout?: string | Buffer; stderr?: string | Buffer };
           if (execErr.stdout) console.log(String(execErr.stdout));
           if (execErr.stderr) console.error(String(execErr.stderr).slice(0, 500));
@@ -940,6 +940,9 @@ cli({
     .command('stop')
     .description('Stop the daemon')
     .action(async () => { await daemonStop(); });
+
+  // ── Built-in: webmcp (dynamic tool discovery) ───────────────────────────
+  registerWebMcpCommands(program);
 
   // ── External CLIs ─────────────────────────────────────────────────────────
 

@@ -21,7 +21,7 @@ function generateId(): string {
 
 export interface DaemonCommand {
   id: string;
-  action: 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind-current' | 'network-capture-start' | 'network-capture-read' | 'cdp';
+  action: 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'sessions' | 'set-file-input' | 'insert-text' | 'bind-current' | 'find-or-open-tab' | 'network-capture-start' | 'network-capture-read' | 'cdp' | 'discover-tools' | 'execute-tool';
   /** Target page identity (targetId). Cross-layer contract — preferred over tabId. */
   page?: string;
   /** @deprecated Legacy tab ID — use `page` (targetId) instead. */
@@ -48,6 +48,10 @@ export interface DaemonCommand {
   pattern?: string;
   cdpMethod?: string;
   cdpParams?: Record<string, unknown>;
+  /** Tool name for execute-tool action */
+  toolName?: string;
+  /** Tool arguments for execute-tool action */
+  toolArgs?: Record<string, unknown>;
   /** When true, automation windows are created in the foreground */
   windowFocused?: boolean;
 }
@@ -205,4 +209,57 @@ export async function listSessions(): Promise<BrowserSessionInfo[]> {
 
 export async function bindCurrentTab(workspace: string, opts: { matchDomain?: string; matchPathPrefix?: string } = {}): Promise<unknown> {
   return sendCommand('bind-current', { workspace, ...opts });
+}
+
+
+/**
+ * Find an existing user tab with the given URL, or open a new one in the
+ * user's frontmost Chrome window. Binds the tab to the workspace so that
+ * subsequent commands run there directly (no separate automation window).
+ */
+export async function findOrOpenTab(url: string, workspace: string): Promise<unknown> {
+  return sendCommand('find-or-open-tab', { url, workspace });
+}
+
+export interface WebToolDefinition {
+  name: string;
+  description: string;
+  inputSchema?: {
+    type: 'object';
+    properties: Record<string, { type: string; description?: string }>;
+    required?: string[];
+  };
+}
+
+/**
+ * Inject a JavaScript snippet into the current page.
+ * Use this to set window.__opencli_tools before calling discoverWebTools.
+ */
+export async function injectScript(code: string, opts?: { workspace?: string }): Promise<void> {
+  await sendCommand('exec', { code, workspace: opts?.workspace });
+}
+
+/**
+ * Discover tools declared via window.__opencli_tools on the current page.
+ */
+export async function discoverWebTools(opts?: { workspace?: string }): Promise<WebToolDefinition[]> {
+  const result = await sendCommand('discover-tools', {
+    workspace: opts?.workspace,
+  });
+  return Array.isArray(result) ? result : [];
+}
+
+/**
+ * Execute a named tool declared via window.__opencli_tools on the current page.
+ */
+export async function executeWebTool(
+  name: string,
+  args: Record<string, unknown>,
+  opts?: { workspace?: string },
+): Promise<unknown> {
+  return sendCommand('execute-tool', {
+    toolName: name,
+    toolArgs: args,
+    workspace: opts?.workspace,
+  });
 }
