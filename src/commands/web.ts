@@ -95,10 +95,30 @@ function loadInjectScript(filePath: string): string {
  * Multi-word values (e.g. date strings with spaces whose shell quotes were stripped by
  * npm-run) are reassembled: consecutive non-flag tokens after a value are appended.
  *   --startTime 2026-04-08 00:00:00  →  startTime: "2026-04-08 00:00:00"
+ *
+ * JSON values are automatically parsed:
+ *   --data '{"key":"value"}'  →  data: { key: "value" }
  */
 function parseToolArgs(raw: string[]): Record<string, unknown> {
   const skipKeys = new Set(['url', 'inject', 'current', 'format', 'f']);
   const args: Record<string, unknown> = {};
+
+  /**
+   * Try to parse a value as JSON if it looks like JSON (starts with { or [).
+   * Falls back to the original string if parsing fails.
+   */
+  const tryParseJson = (value: string): unknown => {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        // Not valid JSON, return as-is
+      }
+    }
+    return value;
+  };
+
   for (let i = 0; i < raw.length; i++) {
     const arg = raw[i];
     if (!arg.startsWith('--') && !arg.startsWith('-')) continue;
@@ -107,7 +127,7 @@ function parseToolArgs(raw: string[]): Record<string, unknown> {
     if (eqIdx !== -1) {
       const key = arg.slice(arg.startsWith('--') ? 2 : 1, eqIdx);
       if (skipKeys.has(key)) continue;
-      args[key] = arg.slice(eqIdx + 1);
+      args[key] = tryParseJson(arg.slice(eqIdx + 1));
     } else {
       const key = arg.slice(isShort ? 1 : 2);
       if (skipKeys.has(key)) {
@@ -124,7 +144,7 @@ function parseToolArgs(raw: string[]): Record<string, unknown> {
           value += ' ' + raw[i + 1];
           i++;
         }
-        args[key] = value;
+        args[key] = tryParseJson(value);
       } else {
         args[key] = true;
       }
